@@ -177,6 +177,7 @@ func TestJSONFormatInitialization(t *testing.T) {
 
 func TestScalerComponentAndVerbosityFiltering(t *testing.T) {
 	t.Run("plainText_withScalerComponent_formatsScalerPrefixAndSuppressesDebug", func(t *testing.T) {
+		t.Setenv("LOG_FORMAT", "")
 		oldStdout := os.Stdout
 		rOut, wOut, _ := os.Pipe()
 		os.Stdout = wOut
@@ -232,6 +233,7 @@ func TestScalerComponentAndVerbosityFiltering(t *testing.T) {
 	})
 
 	t.Run("withNonCremaComponentName_preservesMetricProviderComponent", func(t *testing.T) {
+		t.Setenv("LOG_FORMAT", "")
 		oldStdout := os.Stdout
 		rOut, wOut, _ := os.Pipe()
 		os.Stdout = wOut
@@ -251,4 +253,91 @@ func TestScalerComponentAndVerbosityFiltering(t *testing.T) {
 			t.Errorf("Expected KEDA logger to preserve [METRIC-PROVIDER] component, got: %q", outStr)
 		}
 	})
+
+	t.Run("plainText_scalerError_formatsScalerPrefixOnStderr", func(t *testing.T) {
+		t.Setenv("LOG_FORMAT", "")
+		t.Setenv(enableCloudLoggingEnvVar, "false")
+
+		_, errStr := captureOutput(t, func() {
+			logger := NewLogger().WithName("scaler")
+			logger.Error(errors.New("quota exceeded"), "Failed to scale my-service", "resource", "my-service")
+		})
+
+		if want := "[ERROR] [SCALER] Failed to scale my-service: quota exceeded"; !strings.Contains(errStr, want) {
+			t.Errorf("Expected stderr to contain %q, got: %q", want, errStr)
+		}
+		if want := "resource=my-service"; !strings.Contains(errStr, want) {
+			t.Errorf("Expected stderr to contain %q, got: %q", want, errStr)
+		}
+	})
+
+	t.Run("jsonFormat_scalerError_setsComponentScalerOnStderr", func(t *testing.T) {
+		t.Setenv("LOG_FORMAT", "json")
+		t.Setenv(enableCloudLoggingEnvVar, "false")
+
+		_, errStr := captureOutput(t, func() {
+			logger := NewLogger().WithName("scaler")
+			logger.Error(errors.New("quota exceeded"), "Failed to scale my-service", "resource", "my-service")
+		})
+
+		for _, want := range []string{`"severity":"ERROR"`, `"component":"scaler"`, `"message":"Failed to scale my-service: quota exceeded"`, `"resource":"my-service"`} {
+			if !strings.Contains(errStr, want) {
+				t.Errorf("Expected stderr to contain %s, got: %q", want, errStr)
+			}
+		}
+	})
+
+	t.Run("withNonCremaNameAfterScaler_keepsScalerComponent", func(t *testing.T) {
+		t.Setenv("LOG_FORMAT", "")
+
+		outStr, _ := captureOutput(t, func() {
+			logger := NewLogger().WithName("scaler").WithName("other")
+			logger.Info("still the scaler")
+		})
+
+		if want := "[INFO] [SCALER] still the scaler"; !strings.Contains(outStr, want) {
+			t.Errorf("Expected stdout to contain %q, got: %q", want, outStr)
+		}
+	})
+
+	t.Run("withMetricProviderNameAfterScaler_switchesComponentBack", func(t *testing.T) {
+		t.Setenv("LOG_FORMAT", "")
+
+		outStr, _ := captureOutput(t, func() {
+			logger := NewLogger().WithName("scaler").WithName("metric-provider")
+			logger.Info("back to the metric provider")
+		})
+
+		if want := "[INFO] [METRIC-PROVIDER] back to the metric provider"; !strings.Contains(outStr, want) {
+			t.Errorf("Expected stdout to contain %q, got: %q", want, outStr)
+		}
+	})
+}
+
+// captureOutput runs fn with os.Stdout and os.Stderr redirected and returns what fn wrote to each.
+// fn must create its logger itself: NewLogger binds to the streams that are current when it runs.
+func captureOutput(t *testing.T, fn func()) (stdout, stderr string) {
+	t.Helper()
+	oldStdout, oldStderr := os.Stdout, os.Stderr
+	rOut, wOut, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	rErr, wErr, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stdout, os.Stderr = wOut, wErr
+	defer func() { os.Stdout, os.Stderr = oldStdout, oldStderr }()
+
+	fn()
+
+	wOut.Close()
+	wErr.Close()
+	var bufOut, bufErr bytes.Buffer
+	io.Copy(&bufOut, rOut)
+	io.Copy(&bufErr, rErr)
+	rOut.Close()
+	rErr.Close()
+	return bufOut.String(), bufErr.String()
 }
