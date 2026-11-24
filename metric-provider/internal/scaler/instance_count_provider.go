@@ -18,17 +18,47 @@ import "context"
 
 // CloudRunClient defines the Cloud Run operations needed by the scaler.
 type CloudRunClient interface {
-	GetServiceInstanceCount(ctx context.Context, serviceName, projectID, region string) (int, error)
-	GetWorkerPoolInstanceCount(ctx context.Context, workerpoolName, projectID, region string) (int, error)
+	GetServiceState(ctx context.Context, serviceName, projectID, region string) (int, map[string]string, error)
+	GetWorkerPoolState(ctx context.Context, workerpoolName, projectID, region string) (int, map[string]string, error)
 	UpdateServiceMinInstances(ctx context.Context, serviceName string, instances int, projectID, region string) error
 	UpdateServiceManualInstances(ctx context.Context, serviceName string, instances int, projectID, region string) error
 	UpdateWorkerPoolManualInstances(ctx context.Context, workerpoolName string, instances int, projectID, region string) error
+	UpdateServiceAnnotation(ctx context.Context, serviceName, key, value, projectID, region string) error
+	UpdateWorkerPoolAnnotation(ctx context.Context, workerpoolName, key, value, projectID, region string) error
+}
+
+// WorkloadState holds the current scaling state read from a Cloud Run service or worker pool.
+type WorkloadState struct {
+	InstanceCount int
+	Annotations   map[string]string
+}
+
+// GetWorkloadState gets the last requested instance count and annotations for a given workload.
+func GetWorkloadState(ctx context.Context, cloudRunClient CloudRunClient, workloadInfo WorkloadInfo) (WorkloadState, error) {
+	var (
+		count       int
+		annotations map[string]string
+		err         error
+	)
+	if workloadInfo.WorkloadType == WorkloadTypeService {
+		count, annotations, err = cloudRunClient.GetServiceState(ctx, workloadInfo.Name, workloadInfo.ProjectID, workloadInfo.Location)
+	} else {
+		count, annotations, err = cloudRunClient.GetWorkerPoolState(ctx, workloadInfo.Name, workloadInfo.ProjectID, workloadInfo.Location)
+	}
+	if err != nil {
+		return WorkloadState{}, err
+	}
+	return WorkloadState{
+		InstanceCount: count,
+		Annotations:   annotations,
+	}, nil
 }
 
 // GetInstanceCount gets the last requested instance count for a given workload.
 func GetInstanceCount(ctx context.Context, cloudRunClient CloudRunClient, workloadInfo WorkloadInfo) (int, error) {
-	if workloadInfo.WorkloadType == WorkloadTypeService {
-		return cloudRunClient.GetServiceInstanceCount(ctx, workloadInfo.Name, workloadInfo.ProjectID, workloadInfo.Location)
+	state, err := GetWorkloadState(ctx, cloudRunClient, workloadInfo)
+	if err != nil {
+		return 0, err
 	}
-	return cloudRunClient.GetWorkerPoolInstanceCount(ctx, workloadInfo.Name, workloadInfo.ProjectID, workloadInfo.Location)
+	return state.InstanceCount, nil
 }

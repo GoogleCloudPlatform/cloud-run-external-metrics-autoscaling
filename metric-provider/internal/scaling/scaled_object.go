@@ -184,11 +184,12 @@ func (s *ScaleTargetRef) String() string {
 type ScaledObject struct {
 	ScaleTargetRef *ScaleTargetRef
 	Advanced       *Advanced
+	TriggerTypes   []string
 }
 
 func (s *ScaledObject) String() string {
 	if s == nil {
 		return "<nil>"
 	}
-	return fmt.Sprintf("{scale_target_ref:%s advanced:%s}", s.ScaleTargetRef.String(), s.Advanced.String())
+	return fmt.Sprintf("{scale_target_ref:%s advanced:%s trigger_types:%q}", s.ScaleTargetRef.String(), s.Advanced.String(), s.TriggerTypes)
 }

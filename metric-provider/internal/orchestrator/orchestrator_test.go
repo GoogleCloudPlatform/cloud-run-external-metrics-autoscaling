@@ -141,6 +141,7 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 						ScaleTargetRef: &scaling.ScaleTargetRef{
 							Name: scaleTargetRefName,
 						},
+						TriggerTypes: []string{"foo"},
 					},
 					Metrics: []*scaling.Metric{
 						{
@@ -250,6 +251,7 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 						ScaleTargetRef: &scaling.ScaleTargetRef{
 							Name: successfulScaleTargetRefName,
 						},
+						TriggerTypes: []string{"foo"},
 					},
 					Metrics: []*scaling.Metric{
 						{
@@ -344,6 +346,7 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 						ScaleTargetRef: &scaling.ScaleTargetRef{
 							Name: successfulScaleTargetRefName,
 						},
+						TriggerTypes: []string{"foo"},
 					},
 					Metrics: []*scaling.Metric{
 						{

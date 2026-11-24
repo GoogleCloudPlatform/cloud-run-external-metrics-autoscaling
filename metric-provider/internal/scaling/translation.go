@@ -15,6 +15,9 @@
 package scaling
 
 import (
+	"sort"
+	"strings"
+
 	"crema/metric-provider/api"
 
 	kedav1alpha1 "github.com/kedacore/keda/v2/apis/keda/v1alpha1"
@@ -67,6 +70,7 @@ func ToScaledObject(kedaScaledObjectSpec kedav1alpha1.ScaledObjectSpec) *ScaledO
 		ScaleTargetRef: &ScaleTargetRef{
 			Name: kedaScaledObjectSpec.ScaleTargetRef.Name,
 		},
+		TriggerTypes: extractTriggerTypes(kedaScaledObjectSpec.Triggers),
 	}
 
 	if kedaScaledObjectSpec.Advanced != nil && kedaScaledObjectSpec.Advanced.HorizontalPodAutoscalerConfig != nil && kedaScaledObjectSpec.Advanced.HorizontalPodAutoscalerConfig.Behavior != nil {
@@ -147,4 +151,25 @@ func toSelectPolicy(kedaSelectPolicy *v2.ScalingPolicySelect) *SelectPolicy {
 		}
 	}
 	return &selectPolicy
+}
+
+func extractTriggerTypes(triggers []kedav1alpha1.ScaleTriggers) []string {
+	if len(triggers) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(triggers))
+	var types []string
+	for _, trigger := range triggers {
+		triggerType := strings.TrimSpace(trigger.Type)
+		if triggerType == "" {
+			continue
+		}
+		if _, exists := seen[triggerType]; exists {
+			continue
+		}
+		seen[triggerType] = struct{}{}
+		types = append(types, triggerType)
+	}
+	sort.Strings(types)
+	return types
 }

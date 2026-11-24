@@ -17,6 +17,8 @@ package scaler
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,9 @@ import (
 )
 
 const (
+	// ScalerTypesAnnotationKey is the Cloud Run annotation key recording configured CREMA scaler types.
+	ScalerTypesAnnotationKey = "crema/scaler-types"
+
 	recommendedInstanceCountMetricName = "recommended_instance_count"
 	requestedInstanceCountMetricName   = "requested_instance_count"
 	metricValueMetricName              = "metric_value"
@@ -87,10 +92,11 @@ func (s *Scaler) Scale(ctx context.Context, scaledObjectMetrics *scaling.ScaledO
 		return scaling.ScalingStatusFailed, fmt.Errorf("USE_MIN_INSTANCES is not supported for worker pool workloads")
 	}
 
-	currentInstanceCount, err := GetInstanceCount(ctx, s.cloudRunClient, workloadInfo)
+	workloadState, err := GetWorkloadState(ctx, s.cloudRunClient, workloadInfo)
 	if err != nil {
 		return scaling.ScalingStatusFailed, err
 	}
+	currentInstanceCount := workloadState.InstanceCount
 	s.logger.Info(
 		fmt.Sprintf("Current instances for %s: %d", workloadName, currentInstanceCount),
 		"resource", workloadName,
@@ -108,6 +114,7 @@ func (s *Scaler) Scale(ctx context.Context, scaledObjectMetrics *scaling.ScaledO
 		if err := s.updateInstanceCount(ctx, 0, workloadInfo); err != nil {
 			return scaling.ScalingStatusFailed, err
 		}
+		s.syncScalerTypesAnnotation(ctx, workloadInfo, workloadName, workloadState.Annotations, scaledObjectMetrics.ScaledObject)
 		return scaling.ScalingStatusSucceeded, nil
 	}
 
@@ -181,6 +188,8 @@ func (s *Scaler) Scale(ctx context.Context, scaledObjectMetrics *scaling.ScaledO
 			"resource", workloadName,
 		)
 	}
+
+	s.syncScalerTypesAnnotation(ctx, workloadInfo, workloadName, workloadState.Annotations, scaledObjectMetrics.ScaledObject)
 
 	if s.staticConfig.OutputScalerMetrics {
 		s.emitInstanceCountMetrics(ctx, unboundedRecommendation, newInstanceCount, workloadInfo)
@@ -284,4 +293,79 @@ func (s *Scaler) emitTriggerMetrics(ctx context.Context, metric *scaling.Metric,
 			s.logger.Error(err, "Failed to write metrics to Cloud Monitoring.")
 		}
 	}
+}
+
+func (s *Scaler) syncScalerTypesAnnotation(
+	ctx context.Context,
+	workloadInfo WorkloadInfo,
+	workloadName string,
+	currentAnnotations map[string]string,
+	scaledObject *scaling.ScaledObject,
+) {
+	desired := formatScalerTypes(scaledObject)
+	if desired == "" {
+		return
+	}
+	if existing, ok := currentAnnotations[ScalerTypesAnnotationKey]; ok && existing == desired {
+		return
+	}
+
+	var err error
+	if workloadInfo.WorkloadType == WorkloadTypeService {
+		err = s.cloudRunClient.UpdateServiceAnnotation(
+			ctx,
+			workloadInfo.Name,
+			ScalerTypesAnnotationKey,
+			desired,
+			workloadInfo.ProjectID,
+			workloadInfo.Location,
+		)
+	} else {
+		err = s.cloudRunClient.UpdateWorkerPoolAnnotation(
+			ctx,
+			workloadInfo.Name,
+			ScalerTypesAnnotationKey,
+			desired,
+			workloadInfo.ProjectID,
+			workloadInfo.Location,
+		)
+	}
+	if err != nil {
+		s.logger.Error(
+			err,
+			fmt.Sprintf("Failed to update %s annotation for %s", ScalerTypesAnnotationKey, workloadName),
+			"resource", workloadName,
+			"scalerTypes", desired,
+		)
+		return
+	}
+	s.logger.Info(
+		fmt.Sprintf("Updated %s annotation for %s to %s", ScalerTypesAnnotationKey, workloadName, desired),
+		"resource", workloadName,
+		"scalerTypes", desired,
+	)
+}
+
+func formatScalerTypes(scaledObject *scaling.ScaledObject) string {
+	if scaledObject == nil || len(scaledObject.TriggerTypes) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, len(scaledObject.TriggerTypes))
+	types := make([]string, 0, len(scaledObject.TriggerTypes))
+	for _, raw := range scaledObject.TriggerTypes {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if _, exists := seen[t]; exists {
+			continue
+		}
+		seen[t] = struct{}{}
+		types = append(types, t)
+	}
+	if len(types) == 0 {
+		return ""
+	}
+	sort.Strings(types)
+	return strings.Join(types, ",")
 }

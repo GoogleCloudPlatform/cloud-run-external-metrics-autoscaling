@@ -290,6 +290,9 @@ If configured, CREMA will emit the following metrics:
 - `custom.googleapis.com/recommended_instance_count`: The number of instances recommended, per Cloud Run scaled object
 - `custom.googleapis.com/requested_instance_count`: The number of instances requested, per Cloud Run scaled object
 
+### Target Annotations
+CREMA records the configured KEDA trigger types on each scaled Cloud Run service or worker pool using the `crema/scaler-types` annotation as a sorted, deduplicated, comma-separated list (for example, `gcp-pubsub,kafka`). Existing annotations on the target workload are preserved, and annotation updates are best-effort so failures do not block scaling.
+
 ## Image Versioning
 
 | Release Image Tag | Supported KEDA Version | Release Status / Details |

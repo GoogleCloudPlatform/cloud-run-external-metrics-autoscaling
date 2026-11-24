@@ -478,6 +478,251 @@ func TestCloudRunClient(t *testing.T) {
 			t.Errorf("got %d update calls, want 2", len(svcAPI.updateCalls))
 		}
 	})
+
+	t.Run("GetWorkerPoolState_returnsInstanceCountAndAnnotations", func(t *testing.T) {
+		wantAnnotations := map[string]string{
+			"custom/key":         "val",
+			"crema/scaler-types": "kafka",
+		}
+		wpAPI := &mockWorkerPoolsAPI{
+			getWorkerPoolFunc: func(ctx context.Context, name string) (*run.GoogleCloudRunV2WorkerPool, error) {
+				return &run.GoogleCloudRunV2WorkerPool{
+					Scaling: &run.GoogleCloudRunV2WorkerPoolScaling{
+						ManualInstanceCount: 12,
+					},
+					Annotations: wantAnnotations,
+				}, nil
+			},
+		}
+		client := &CloudRunClient{workerPools: wpAPI}
+
+		gotCount, gotAnnotations, err := client.GetWorkerPoolState(ctx, testWorkerPoolName, testProjectID, testRegion)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotCount != 12 {
+			t.Errorf("got count %d, want 12", gotCount)
+		}
+		if !reflect.DeepEqual(gotAnnotations, wantAnnotations) {
+			t.Errorf("got annotations %v, want %v", gotAnnotations, wantAnnotations)
+		}
+		if len(wpAPI.getCalls) != 1 {
+			t.Errorf("got %d get calls, want 1", len(wpAPI.getCalls))
+		}
+	})
+
+	t.Run("GetServiceState_returnsInstanceCountAndAnnotations", func(t *testing.T) {
+		wantAnnotations := map[string]string{
+			"custom/key":         "val",
+			"crema/scaler-types": "gcp-pubsub,kafka",
+		}
+		svcAPI := &mockServicesAPI{
+			getServiceFunc: func(ctx context.Context, name string) (*run.GoogleCloudRunV2Service, error) {
+				return &run.GoogleCloudRunV2Service{
+					Scaling: &run.GoogleCloudRunV2ServiceScaling{
+						ScalingMode:         "MANUAL",
+						ManualInstanceCount: 7,
+					},
+					Annotations: wantAnnotations,
+				}, nil
+			},
+		}
+		client := &CloudRunClient{services: svcAPI}
+
+		gotCount, gotAnnotations, err := client.GetServiceState(ctx, testServiceName, testProjectID, testRegion)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotCount != 7 {
+			t.Errorf("got count %d, want 7", gotCount)
+		}
+		if !reflect.DeepEqual(gotAnnotations, wantAnnotations) {
+			t.Errorf("got annotations %v, want %v", gotAnnotations, wantAnnotations)
+		}
+		if len(svcAPI.getCalls) != 1 {
+			t.Errorf("got %d get calls, want 1", len(svcAPI.getCalls))
+		}
+	})
+
+	t.Run("UpdateWorkerPoolAnnotation_preservesExistingAnnotations", func(t *testing.T) {
+		original := map[string]string{"owner/team": "payments"}
+		wpAPI := &mockWorkerPoolsAPI{
+			getWorkerPoolFunc: func(ctx context.Context, name string) (*run.GoogleCloudRunV2WorkerPool, error) {
+				return &run.GoogleCloudRunV2WorkerPool{
+					Annotations: original,
+				}, nil
+			},
+		}
+		client := &CloudRunClient{workerPools: wpAPI}
+
+		if err := client.UpdateWorkerPoolAnnotation(ctx, testWorkerPoolName, "crema/scaler-types", "gcp-pubsub,kafka", testProjectID, testRegion); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(wpAPI.updateCalls) != 1 {
+			t.Fatalf("expected 1 update call, got %d", len(wpAPI.updateCalls))
+		}
+		call := wpAPI.updateCalls[0]
+		if call.name != testWorkerPoolResource {
+			t.Errorf("got name %q, want %q", call.name, testWorkerPoolResource)
+		}
+		if call.updateMask != "annotations" {
+			t.Errorf("got updateMask %q, want %q", call.updateMask, "annotations")
+		}
+		want := map[string]string{
+			"owner/team":         "payments",
+			"crema/scaler-types": "gcp-pubsub,kafka",
+		}
+		if !reflect.DeepEqual(call.workerPool.Annotations, want) {
+			t.Errorf("got annotations %v, want %v", call.workerPool.Annotations, want)
+		}
+		if _, mutated := original["crema/scaler-types"]; mutated {
+			t.Errorf("expected original annotations map not to be mutated")
+		}
+		jsonBytes, err := call.workerPool.MarshalJSON()
+		if err != nil {
+			t.Fatalf("unexpected MarshalJSON error: %v", err)
+		}
+		if !strings.Contains(string(jsonBytes), `"crema/scaler-types":"gcp-pubsub,kafka"`) {
+			t.Errorf("expected serialized JSON to contain crema/scaler-types annotation, got %s", string(jsonBytes))
+		}
+	})
+
+	t.Run("UpdateWorkerPoolAnnotation_nilAnnotations_initializesMap", func(t *testing.T) {
+		wpAPI := &mockWorkerPoolsAPI{}
+		client := &CloudRunClient{workerPools: wpAPI}
+
+		if err := client.UpdateWorkerPoolAnnotation(ctx, testWorkerPoolName, "crema/scaler-types", "kafka", testProjectID, testRegion); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(wpAPI.updateCalls) != 1 {
+			t.Fatalf("expected 1 update call, got %d", len(wpAPI.updateCalls))
+		}
+		want := map[string]string{"crema/scaler-types": "kafka"}
+		if !reflect.DeepEqual(wpAPI.updateCalls[0].workerPool.Annotations, want) {
+			t.Errorf("got annotations %v, want %v", wpAPI.updateCalls[0].workerPool.Annotations, want)
+		}
+	})
+
+	t.Run("UpdateWorkerPoolAnnotation_alreadyMatches_skipsUpdate", func(t *testing.T) {
+		wpAPI := &mockWorkerPoolsAPI{
+			getWorkerPoolFunc: func(ctx context.Context, name string) (*run.GoogleCloudRunV2WorkerPool, error) {
+				return &run.GoogleCloudRunV2WorkerPool{
+					Annotations: map[string]string{"crema/scaler-types": "kafka"},
+				}, nil
+			},
+		}
+		client := &CloudRunClient{workerPools: wpAPI}
+
+		if err := client.UpdateWorkerPoolAnnotation(ctx, testWorkerPoolName, "crema/scaler-types", "kafka", testProjectID, testRegion); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(wpAPI.updateCalls) != 0 {
+			t.Errorf("expected 0 update calls, got %d", len(wpAPI.updateCalls))
+		}
+	})
+
+	t.Run("UpdateWorkerPoolAnnotation_requestRejected_returnsError", func(t *testing.T) {
+		wpAPI := &mockWorkerPoolsAPI{
+			updateWorkerPoolFunc: func(ctx context.Context, name string, workerPool *run.GoogleCloudRunV2WorkerPool, updateMask string) error {
+				return errors.New("rejected")
+			},
+		}
+		client := &CloudRunClient{workerPools: wpAPI}
+
+		if err := client.UpdateWorkerPoolAnnotation(ctx, testWorkerPoolName, "crema/scaler-types", "kafka", testProjectID, testRegion); err == nil {
+			t.Fatal("expected error, got nil")
+		}
+	})
+
+	t.Run("UpdateServiceAnnotation_preservesExistingAnnotations", func(t *testing.T) {
+		original := map[string]string{"owner/team": "payments"}
+		svcAPI := &mockServicesAPI{
+			getServiceFunc: func(ctx context.Context, name string) (*run.GoogleCloudRunV2Service, error) {
+				return &run.GoogleCloudRunV2Service{
+					Annotations: original,
+				}, nil
+			},
+		}
+		client := &CloudRunClient{services: svcAPI}
+
+		if err := client.UpdateServiceAnnotation(ctx, testServiceName, "crema/scaler-types", "gcp-pubsub,kafka", testProjectID, testRegion); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(svcAPI.updateCalls) != 1 {
+			t.Fatalf("expected 1 update call, got %d", len(svcAPI.updateCalls))
+		}
+		call := svcAPI.updateCalls[0]
+		if call.name != testServiceResource {
+			t.Errorf("got name %q, want %q", call.name, testServiceResource)
+		}
+		if call.updateMask != "annotations" {
+			t.Errorf("got updateMask %q, want %q", call.updateMask, "annotations")
+		}
+		want := map[string]string{
+			"owner/team":         "payments",
+			"crema/scaler-types": "gcp-pubsub,kafka",
+		}
+		if !reflect.DeepEqual(call.service.Annotations, want) {
+			t.Errorf("got annotations %v, want %v", call.service.Annotations, want)
+		}
+		if _, mutated := original["crema/scaler-types"]; mutated {
+			t.Errorf("expected original annotations map not to be mutated")
+		}
+		jsonBytes, err := call.service.MarshalJSON()
+		if err != nil {
+			t.Fatalf("unexpected MarshalJSON error: %v", err)
+		}
+		if !strings.Contains(string(jsonBytes), `"crema/scaler-types":"gcp-pubsub,kafka"`) {
+			t.Errorf("expected serialized JSON to contain crema/scaler-types annotation, got %s", string(jsonBytes))
+		}
+	})
+
+	t.Run("UpdateServiceAnnotation_nilAnnotations_initializesMap", func(t *testing.T) {
+		svcAPI := &mockServicesAPI{}
+		client := &CloudRunClient{services: svcAPI}
+
+		if err := client.UpdateServiceAnnotation(ctx, testServiceName, "crema/scaler-types", "kafka", testProjectID, testRegion); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(svcAPI.updateCalls) != 1 {
+			t.Fatalf("expected 1 update call, got %d", len(svcAPI.updateCalls))
+		}
+		want := map[string]string{"crema/scaler-types": "kafka"}
+		if !reflect.DeepEqual(svcAPI.updateCalls[0].service.Annotations, want) {
+			t.Errorf("got annotations %v, want %v", svcAPI.updateCalls[0].service.Annotations, want)
+		}
+	})
+
+	t.Run("UpdateServiceAnnotation_alreadyMatches_skipsUpdate", func(t *testing.T) {
+		svcAPI := &mockServicesAPI{
+			getServiceFunc: func(ctx context.Context, name string) (*run.GoogleCloudRunV2Service, error) {
+				return &run.GoogleCloudRunV2Service{
+					Annotations: map[string]string{"crema/scaler-types": "kafka"},
+				}, nil
+			},
+		}
+		client := &CloudRunClient{services: svcAPI}
+
+		if err := client.UpdateServiceAnnotation(ctx, testServiceName, "crema/scaler-types", "kafka", testProjectID, testRegion); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(svcAPI.updateCalls) != 0 {
+			t.Errorf("expected 0 update calls, got %d", len(svcAPI.updateCalls))
+		}
+	})
+
+	t.Run("UpdateServiceAnnotation_requestRejected_returnsError", func(t *testing.T) {
+		svcAPI := &mockServicesAPI{
+			updateServiceFunc: func(ctx context.Context, name string, service *run.GoogleCloudRunV2Service, updateMask string) error {
+				return errors.New("rejected")
+			},
+		}
+		client := &CloudRunClient{services: svcAPI}
+
+		if err := client.UpdateServiceAnnotation(ctx, testServiceName, "crema/scaler-types", "kafka", testProjectID, testRegion); err == nil {
+			t.Fatal("expected error, got nil")
+		}
+	})
 }
 
 func TestCloudRunClient_logsHowUpdateOperationsEnd(t *testing.T) {

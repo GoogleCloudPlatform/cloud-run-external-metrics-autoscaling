@@ -92,17 +92,43 @@ func NewCloudRunClient(ctx context.Context, logger logr.Logger, opts ...option.C
 	}, nil
 }
 
+// GetWorkerPoolState returns the instance count and annotations for a given worker pool.
+// Cloud Run Admin API returns 0/nil if manual instance count is not set; this returns 0 in that case.
+func (c *CloudRunClient) GetWorkerPoolState(ctx context.Context, workerpoolName, projectID, region string) (int, map[string]string, error) {
+	workerPool, err := c.getWorkerPool(ctx, workerpoolName, projectID, region)
+	if err != nil {
+		return 0, nil, err
+	}
+	if workerPool.Scaling != nil {
+		return int(workerPool.Scaling.ManualInstanceCount), workerPool.Annotations, nil
+	}
+	return 0, workerPool.Annotations, nil
+}
+
 // GetWorkerPoolInstanceCount returns the instance count for a given worker pool.
 // Cloud Run Admin API returns 0/nil if manual instance count is not set; this returns 0 in that case.
 func (c *CloudRunClient) GetWorkerPoolInstanceCount(ctx context.Context, workerpoolName, projectID, region string) (int, error) {
-	workerPool, err := c.getWorkerPool(ctx, workerpoolName, projectID, region)
+	count, _, err := c.GetWorkerPoolState(ctx, workerpoolName, projectID, region)
+	return count, err
+}
+
+// UpdateWorkerPoolAnnotation sets a single annotation on a given worker pool while preserving all
+// other existing annotations. Waits only until Cloud Run accepts the update.
+func (c *CloudRunClient) UpdateWorkerPoolAnnotation(ctx context.Context, workerpoolName, key, value, projectID, region string) error {
+	resourceName := workerPoolResourceName(projectID, region, workerpoolName)
+	currentWorkerPool, err := c.getWorkerPool(ctx, workerpoolName, projectID, region)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if workerPool.Scaling != nil {
-		return int(workerPool.Scaling.ManualInstanceCount), nil
+	if existing, ok := currentWorkerPool.Annotations[key]; ok && existing == value {
+		return nil
 	}
-	return 0, nil
+
+	annotations := cloneAnnotations(currentWorkerPool.Annotations)
+	annotations[key] = value
+	currentWorkerPool.Annotations = annotations
+
+	return c.workerPools.updateWorkerPool(ctx, resourceName, currentWorkerPool, "annotations")
 }
 
 // UpdateWorkerPoolManualInstances updates the number of manual instances for a given worker pool.
@@ -123,20 +149,46 @@ func (c *CloudRunClient) UpdateWorkerPoolManualInstances(ctx context.Context, wo
 	return c.finishUpdate(resourceName, "failed to update worker pool", operation, err)
 }
 
+// GetServiceState returns the instance count and annotations for a given service.
+// Cloud Run Admin API returns 0/nil if min instances is 0 with autoscaling; this returns 0 in that case.
+func (c *CloudRunClient) GetServiceState(ctx context.Context, serviceName, projectID, region string) (int, map[string]string, error) {
+	service, err := c.getService(ctx, serviceName, projectID, region)
+	if err != nil {
+		return 0, nil, err
+	}
+	if service.Scaling != nil && service.Scaling.ScalingMode == "MANUAL" {
+		return int(service.Scaling.ManualInstanceCount), service.Annotations, nil
+	}
+	if service.Template != nil && service.Template.Scaling != nil {
+		return int(service.Template.Scaling.MinInstanceCount), service.Annotations, nil
+	}
+	return 0, service.Annotations, nil
+}
+
 // GetServiceInstanceCount returns the instance count for a given service.
 // Cloud Run Admin API returns 0/nil if min instances is 0 with autoscaling; this returns 0 in that case.
 func (c *CloudRunClient) GetServiceInstanceCount(ctx context.Context, serviceName, projectID, region string) (int, error) {
-	service, err := c.getService(ctx, serviceName, projectID, region)
+	count, _, err := c.GetServiceState(ctx, serviceName, projectID, region)
+	return count, err
+}
+
+// UpdateServiceAnnotation sets a single annotation on a given service while preserving all
+// other existing annotations. Waits only until Cloud Run accepts the update.
+func (c *CloudRunClient) UpdateServiceAnnotation(ctx context.Context, serviceName, key, value, projectID, region string) error {
+	resourceName := serviceResourceName(projectID, region, serviceName)
+	currentService, err := c.getService(ctx, serviceName, projectID, region)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if service.Scaling != nil && service.Scaling.ScalingMode == "MANUAL" {
-		return int(service.Scaling.ManualInstanceCount), nil
+	if existing, ok := currentService.Annotations[key]; ok && existing == value {
+		return nil
 	}
-	if service.Template != nil && service.Template.Scaling != nil {
-		return int(service.Template.Scaling.MinInstanceCount), nil
-	}
-	return 0, nil
+
+	annotations := cloneAnnotations(currentService.Annotations)
+	annotations[key] = value
+	currentService.Annotations = annotations
+
+	return c.services.updateService(ctx, resourceName, currentService, "annotations")
 }
 
 // UpdateServiceMinInstances updates the number of min instances for a given service.
@@ -250,4 +302,12 @@ func workerPoolResourceName(projectID, region, workerpoolName string) string {
 
 func serviceResourceName(projectID, region, serviceName string) string {
 	return fmt.Sprintf("projects/%s/locations/%s/services/%s", projectID, region, serviceName)
+}
+
+func cloneAnnotations(existing map[string]string) map[string]string {
+	annotations := make(map[string]string, len(existing)+1)
+	for k, v := range existing {
+		annotations[k] = v
+	}
+	return annotations
 }

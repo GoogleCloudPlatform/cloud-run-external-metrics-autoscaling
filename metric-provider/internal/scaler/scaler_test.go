@@ -403,4 +403,170 @@ func TestScaler(t *testing.T) {
 			t.Errorf("expected error and ScalingStatusFailed when minInstances > maxInstances, got status=%v, err=%v", status, err)
 		}
 	})
+
+	t.Run("scale_setsScalerTypesAnnotationOnService_whenInstanceCountUnchanged", func(t *testing.T) {
+		crClient := &mockCloudRunClient{
+			getServiceStateFunc: func(ctx context.Context, name, proj, loc string) (int, map[string]string, error) {
+				return 5, map[string]string{"owner/team": "payments"}, nil
+			},
+		}
+		s := NewScaler(crClient, &mockMetricWriter{}, manualScalingConfig, projectID, logger)
+		som := &scaling.ScaledObjectMetrics{
+			ScaledObject: &scaling.ScaledObject{
+				ScaleTargetRef: &scaling.ScaleTargetRef{Name: serviceWorkloadName},
+				Advanced:       defaultAdvanced(),
+				TriggerTypes:   []string{"kafka"},
+			},
+			Metrics: []*scaling.Metric{{Value: 1000.0, TargetValue: floatPtr(1000.0)}},
+		}
+		status, err := s.Scale(ctx, som)
+		if err != nil || status != scaling.ScalingStatusSucceeded {
+			t.Fatalf("unexpected status=%v, err=%v", status, err)
+		}
+		if len(crClient.updateServiceManualInstancesCalls) != 0 {
+			t.Errorf("expected no instance update calls, got %+v", crClient.updateServiceManualInstancesCalls)
+		}
+		if len(crClient.updateServiceAnnotationCalls) != 1 {
+			t.Fatalf("expected 1 annotation update call, got %d", len(crClient.updateServiceAnnotationCalls))
+		}
+		call := crClient.updateServiceAnnotationCalls[0]
+		if call.name != serviceName || call.key != ScalerTypesAnnotationKey || call.value != "kafka" || call.projectID != projectID || call.region != location {
+			t.Errorf("unexpected annotation update call: %+v", call)
+		}
+	})
+
+	t.Run("scale_setsScalerTypesAnnotationOnWorkerPool_deduplicatedAndSorted", func(t *testing.T) {
+		crClient := &mockCloudRunClient{
+			getWorkerPoolStateFunc: func(ctx context.Context, name, proj, loc string) (int, map[string]string, error) {
+				return 5, nil, nil
+			},
+		}
+		s := NewScaler(crClient, &mockMetricWriter{}, manualScalingConfig, projectID, logger)
+		som := &scaling.ScaledObjectMetrics{
+			ScaledObject: &scaling.ScaledObject{
+				ScaleTargetRef: &scaling.ScaleTargetRef{Name: workerpoolWorkloadName},
+				Advanced:       defaultAdvanced(),
+				TriggerTypes:   []string{"kafka", "gcp-pubsub", "kafka"},
+			},
+			Metrics: []*scaling.Metric{{Value: 2000.0, TargetValue: floatPtr(1000.0)}},
+		}
+		status, err := s.Scale(ctx, som)
+		if err != nil || status != scaling.ScalingStatusSucceeded {
+			t.Fatalf("unexpected status=%v, err=%v", status, err)
+		}
+		if len(crClient.updateWorkerPoolManualInstancesCalls) != 1 || crClient.updateWorkerPoolManualInstancesCalls[0].instances != 10 {
+			t.Errorf("expected UpdateWorkerPoolManualInstances to 10, got %+v", crClient.updateWorkerPoolManualInstancesCalls)
+		}
+		if len(crClient.updateWorkerPoolAnnotationCalls) != 1 {
+			t.Fatalf("expected 1 annotation update call, got %d", len(crClient.updateWorkerPoolAnnotationCalls))
+		}
+		call := crClient.updateWorkerPoolAnnotationCalls[0]
+		if call.name != workerpoolName || call.key != ScalerTypesAnnotationKey || call.value != "gcp-pubsub,kafka" {
+			t.Errorf("unexpected annotation update call: %+v", call)
+		}
+	})
+
+	t.Run("scale_updatesScalerTypesAnnotation_whenDrifted", func(t *testing.T) {
+		crClient := &mockCloudRunClient{
+			getServiceStateFunc: func(ctx context.Context, name, proj, loc string) (int, map[string]string, error) {
+				return 5, map[string]string{ScalerTypesAnnotationKey: "kafka"}, nil
+			},
+		}
+		s := NewScaler(crClient, &mockMetricWriter{}, manualScalingConfig, projectID, logger)
+		som := &scaling.ScaledObjectMetrics{
+			ScaledObject: &scaling.ScaledObject{
+				ScaleTargetRef: &scaling.ScaleTargetRef{Name: serviceWorkloadName},
+				Advanced:       defaultAdvanced(),
+				TriggerTypes:   []string{"gcp-pubsub", "kafka"},
+			},
+			Metrics: []*scaling.Metric{{Value: 1000.0, TargetValue: floatPtr(1000.0)}},
+		}
+		status, err := s.Scale(ctx, som)
+		if err != nil || status != scaling.ScalingStatusSucceeded {
+			t.Fatalf("unexpected status=%v, err=%v", status, err)
+		}
+		if len(crClient.updateServiceAnnotationCalls) != 1 || crClient.updateServiceAnnotationCalls[0].value != "gcp-pubsub,kafka" {
+			t.Errorf("expected annotation update to gcp-pubsub,kafka, got %+v", crClient.updateServiceAnnotationCalls)
+		}
+	})
+
+	t.Run("scale_skipsScalerTypesAnnotationUpdate_whenAlreadyMatches", func(t *testing.T) {
+		crClient := &mockCloudRunClient{
+			getServiceStateFunc: func(ctx context.Context, name, proj, loc string) (int, map[string]string, error) {
+				return 5, map[string]string{ScalerTypesAnnotationKey: "gcp-pubsub,kafka"}, nil
+			},
+		}
+		s := NewScaler(crClient, &mockMetricWriter{}, manualScalingConfig, projectID, logger)
+		som := &scaling.ScaledObjectMetrics{
+			ScaledObject: &scaling.ScaledObject{
+				ScaleTargetRef: &scaling.ScaleTargetRef{Name: serviceWorkloadName},
+				Advanced:       defaultAdvanced(),
+				TriggerTypes:   []string{"gcp-pubsub", "kafka"},
+			},
+			Metrics: []*scaling.Metric{{Value: 1000.0, TargetValue: floatPtr(1000.0)}},
+		}
+		status, err := s.Scale(ctx, som)
+		if err != nil || status != scaling.ScalingStatusSucceeded {
+			t.Fatalf("unexpected status=%v, err=%v", status, err)
+		}
+		if len(crClient.updateServiceAnnotationCalls) != 0 {
+			t.Errorf("expected 0 annotation update calls, got %+v", crClient.updateServiceAnnotationCalls)
+		}
+	})
+
+	t.Run("scale_annotationUpdateFailure_doesNotFailScaling", func(t *testing.T) {
+		crClient := &mockCloudRunClient{
+			getServiceStateFunc: func(ctx context.Context, name, proj, loc string) (int, map[string]string, error) {
+				return 5, nil, nil
+			},
+			updateServiceAnnotationFunc: func(ctx context.Context, serviceName, key, value, projectID, region string) error {
+				return errors.New("annotation update rejected")
+			},
+		}
+		s := NewScaler(crClient, &mockMetricWriter{}, manualScalingConfig, projectID, logger)
+		som := &scaling.ScaledObjectMetrics{
+			ScaledObject: &scaling.ScaledObject{
+				ScaleTargetRef: &scaling.ScaleTargetRef{Name: serviceWorkloadName},
+				Advanced:       defaultAdvanced(),
+				TriggerTypes:   []string{"kafka"},
+			},
+			Metrics: []*scaling.Metric{{Value: 2000.0, TargetValue: floatPtr(1000.0)}},
+		}
+		status, err := s.Scale(ctx, som)
+		if err != nil || status != scaling.ScalingStatusSucceeded {
+			t.Fatalf("expected scaling to succeed despite annotation error, got status=%v, err=%v", status, err)
+		}
+		if len(crClient.updateServiceManualInstancesCalls) != 1 || crClient.updateServiceManualInstancesCalls[0].instances != 10 {
+			t.Errorf("expected UpdateServiceManualInstances to 10, got %+v", crClient.updateServiceManualInstancesCalls)
+		}
+		if len(crClient.updateServiceAnnotationCalls) != 1 {
+			t.Errorf("expected 1 annotation update attempt, got %d", len(crClient.updateServiceAnnotationCalls))
+		}
+	})
+
+	t.Run("scale_noMetrics_stillSyncsScalerTypesAnnotation", func(t *testing.T) {
+		crClient := &mockCloudRunClient{
+			getServiceStateFunc: func(ctx context.Context, name, proj, loc string) (int, map[string]string, error) {
+				return 5, nil, nil
+			},
+		}
+		s := NewScaler(crClient, &mockMetricWriter{}, manualScalingConfig, projectID, logger)
+		som := &scaling.ScaledObjectMetrics{
+			ScaledObject: &scaling.ScaledObject{
+				ScaleTargetRef: &scaling.ScaleTargetRef{Name: serviceWorkloadName},
+				Advanced:       defaultAdvanced(),
+				TriggerTypes:   []string{"kafka"},
+			},
+		}
+		status, err := s.Scale(ctx, som)
+		if err != nil || status != scaling.ScalingStatusSucceeded {
+			t.Fatalf("unexpected status=%v, err=%v", status, err)
+		}
+		if len(crClient.updateServiceManualInstancesCalls) != 1 || crClient.updateServiceManualInstancesCalls[0].instances != 0 {
+			t.Errorf("expected UpdateServiceManualInstances to 0, got %+v", crClient.updateServiceManualInstancesCalls)
+		}
+		if len(crClient.updateServiceAnnotationCalls) != 1 || crClient.updateServiceAnnotationCalls[0].value != "kafka" {
+			t.Errorf("expected annotation update to kafka, got %+v", crClient.updateServiceAnnotationCalls)
+		}
+	})
 }

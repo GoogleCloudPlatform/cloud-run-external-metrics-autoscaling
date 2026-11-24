@@ -432,6 +432,30 @@ func TestToScaledObject(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "Test trigger types deduplicated and sorted",
+			args: args{
+				kedaScaledObjectSpec: kedav1alpha1.ScaledObjectSpec{
+					ScaleTargetRef: &kedav1alpha1.ScaleTarget{
+						Name: "test-target-triggers",
+					},
+					Triggers: []kedav1alpha1.ScaleTriggers{
+						{Type: "kafka"},
+						{Type: "gcp-pubsub"},
+						{Type: "kafka"},
+						{Type: "  prometheus  "},
+						{Type: ""},
+						{Type: "   "},
+					},
+				},
+			},
+			want: &ScaledObject{
+				ScaleTargetRef: &ScaleTargetRef{
+					Name: "test-target-triggers",
+				},
+				TriggerTypes: []string{"gcp-pubsub", "kafka", "prometheus"},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
