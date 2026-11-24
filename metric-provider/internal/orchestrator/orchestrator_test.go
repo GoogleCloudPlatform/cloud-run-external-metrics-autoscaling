@@ -30,23 +30,17 @@ import (
 	"k8s.io/metrics/pkg/apis/external_metrics"
 )
 
-type MockScalerServerClient struct {
-	scaleFunc   func(ctx context.Context, req *scaling.ScaleRequest) (*scaling.ScaleResponse, error)
-	scaleCalls  []*scaling.ScaleRequest
-	scaleCalled bool
+type MockWorkloadScaler struct {
+	scaleFunc  func(ctx context.Context, req *scaling.ScaleRequest) (*scaling.ScaleResponse, error)
+	scaleCalls []*scaling.ScaleRequest
 }
 
-func (m *MockScalerServerClient) Scale(ctx context.Context, req *scaling.ScaleRequest) (*scaling.ScaleResponse, error) {
-	m.scaleCalled = true
+func (m *MockWorkloadScaler) Scale(ctx context.Context, req *scaling.ScaleRequest) (*scaling.ScaleResponse, error) {
 	m.scaleCalls = append(m.scaleCalls, req)
 	if m.scaleFunc != nil {
 		return m.scaleFunc(ctx, req)
 	}
 	return &scaling.ScaleResponse{}, nil
-}
-
-func (m *MockScalerServerClient) Close() error {
-	return nil
 }
 
 type MockBuilderFactory struct {
@@ -75,7 +69,7 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 	logger := logging.NewLogger()
 
 	t.Run("should send scale request when metrics are available", func(t *testing.T) {
-		mockScalerClient := &MockScalerServerClient{}
+		mockWorkloadScaler := &MockWorkloadScaler{}
 		mockBuilderFactory := &MockBuilderFactory{}
 		mockStateProvider := &MockStateProvider{}
 
@@ -104,7 +98,7 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 		}
 
 		orchestrator := New(
-			mockScalerClient,
+			mockWorkloadScaler,
 			cremaConfig,
 			mockBuilderFactory,
 			mockStateProvider,
@@ -157,31 +151,31 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 
 		_ = orchestrator.RefreshMetrics(context.Background())
 
-		if len(mockScalerClient.scaleCalls) != 1 {
-			t.Fatalf("expected Scale to be called once, got %d", len(mockScalerClient.scaleCalls))
+		if len(mockWorkloadScaler.scaleCalls) != 1 {
+			t.Fatalf("expected Scale to be called once, got %d", len(mockWorkloadScaler.scaleCalls))
 		}
-		if !reflect.DeepEqual(mockScalerClient.scaleCalls[0], expectedScaleRequest) {
-			t.Errorf("unexpected ScaleRequest:\ngot:  %+v\nwant: %+v", mockScalerClient.scaleCalls[0], expectedScaleRequest)
+		if !reflect.DeepEqual(mockWorkloadScaler.scaleCalls[0], expectedScaleRequest) {
+			t.Errorf("unexpected ScaleRequest:\ngot:  %+v\nwant: %+v", mockWorkloadScaler.scaleCalls[0], expectedScaleRequest)
 		}
 	})
 
 	t.Run("should not send scale request when there are no metrics", func(t *testing.T) {
-		mockScalerClient := &MockScalerServerClient{}
+		mockWorkloadScaler := &MockWorkloadScaler{}
 		mockBuilderFactory := &MockBuilderFactory{}
 		mockStateProvider := &MockStateProvider{}
 
 		cremaConfig := &api.CremaConfig{}
 
-		orchestrator := New(mockScalerClient, cremaConfig, mockBuilderFactory, mockStateProvider, &logger)
+		orchestrator := New(mockWorkloadScaler, cremaConfig, mockBuilderFactory, mockStateProvider, &logger)
 		_ = orchestrator.RefreshMetrics(context.Background())
 
-		if mockScalerClient.scaleCalled {
+		if len(mockWorkloadScaler.scaleCalls) != 0 {
 			t.Errorf("expected Scale not to be called")
 		}
 	})
 
 	t.Run("should continue processing when MakeBuilders fails for one scaled object", func(t *testing.T) {
-		mockScalerClient := &MockScalerServerClient{}
+		mockWorkloadScaler := &MockWorkloadScaler{}
 		mockBuilderFactory := &MockBuilderFactory{}
 		mockStateProvider := &MockStateProvider{}
 
@@ -217,13 +211,18 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 			},
 		}
 
-		orchestrator := New(mockScalerClient, cremaConfig, mockBuilderFactory, mockStateProvider, &logger)
+		orchestrator := New(mockWorkloadScaler, cremaConfig, mockBuilderFactory, mockStateProvider, &logger)
 
 		mockBuilderFactory.makeBuildersFunc = func(ctx context.Context, so *kedav1alpha1.ScaledObject, triggerAuths []api.TriggerAuthentication, isGRPC bool) ([]scaling.ScalerBuilder, error) {
-			if so.Name == failingScaleTargetRefName {
+			switch so.Name {
+			case failingScaleTargetRefName:
 				return []scaling.ScalerBuilder{}, errors.New("MakeBuilders error")
+			case successfulScaleTargetRefName:
+				return []scaling.ScalerBuilder{}, nil
+			default:
+				t.Errorf("MakeBuilders called for unexpected scaled object %q", so.Name)
+				return nil, errors.New("unexpected scaled object")
 			}
-			return []scaling.ScalerBuilder{}, nil
 		}
 
 		scaledObjectState := scaling.ScaledObjectState{
@@ -267,16 +266,16 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 
 		_ = orchestrator.RefreshMetrics(context.Background())
 
-		if len(mockScalerClient.scaleCalls) != 1 {
-			t.Fatalf("expected Scale to be called once, got %d", len(mockScalerClient.scaleCalls))
+		if len(mockWorkloadScaler.scaleCalls) != 1 {
+			t.Fatalf("expected Scale to be called once, got %d", len(mockWorkloadScaler.scaleCalls))
 		}
-		if !reflect.DeepEqual(mockScalerClient.scaleCalls[0], expectedScaleRequest) {
-			t.Errorf("unexpected ScaleRequest:\ngot:  %+v\nwant: %+v", mockScalerClient.scaleCalls[0], expectedScaleRequest)
+		if !reflect.DeepEqual(mockWorkloadScaler.scaleCalls[0], expectedScaleRequest) {
+			t.Errorf("unexpected ScaleRequest:\ngot:  %+v\nwant: %+v", mockWorkloadScaler.scaleCalls[0], expectedScaleRequest)
 		}
 	})
 
 	t.Run("should continue processing when GetScaledObjectState fails for one scaled object", func(t *testing.T) {
-		mockScalerClient := &MockScalerServerClient{}
+		mockWorkloadScaler := &MockWorkloadScaler{}
 		mockBuilderFactory := &MockBuilderFactory{}
 		mockStateProvider := &MockStateProvider{}
 
@@ -312,7 +311,7 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 			},
 		}
 
-		orchestrator := New(mockScalerClient, cremaConfig, mockBuilderFactory, mockStateProvider, &logger)
+		orchestrator := New(mockWorkloadScaler, cremaConfig, mockBuilderFactory, mockStateProvider, &logger)
 
 		mockBuilderFactory.makeBuildersFunc = func(ctx context.Context, scaledObject *kedav1alpha1.ScaledObject, triggerAuths []api.TriggerAuthentication, isGRPC bool) ([]scaling.ScalerBuilder, error) {
 			return []scaling.ScalerBuilder{}, nil
@@ -332,10 +331,15 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 			},
 		}
 		mockStateProvider.getScaledObjectStateFunc = func(ctx context.Context, so *kedav1alpha1.ScaledObject, builders []scaling.ScalerBuilder) (scaling.ScaledObjectState, error) {
-			if so.Name == failingScaleTargetRefName {
+			switch so.Name {
+			case failingScaleTargetRefName:
 				return scaling.ScaledObjectState{}, errors.New("GetScaledObjectState error")
+			case successfulScaleTargetRefName:
+				return scaledObjectState, nil
+			default:
+				t.Errorf("GetScaledObjectState called for unexpected scaled object %q", so.Name)
+				return scaling.ScaledObjectState{}, errors.New("unexpected scaled object")
 			}
-			return scaledObjectState, nil
 		}
 
 		targetAvg := 15.0
@@ -362,16 +366,16 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 
 		_ = orchestrator.RefreshMetrics(context.Background())
 
-		if len(mockScalerClient.scaleCalls) != 1 {
-			t.Fatalf("expected Scale to be called once, got %d", len(mockScalerClient.scaleCalls))
+		if len(mockWorkloadScaler.scaleCalls) != 1 {
+			t.Fatalf("expected Scale to be called once, got %d", len(mockWorkloadScaler.scaleCalls))
 		}
-		if !reflect.DeepEqual(mockScalerClient.scaleCalls[0], expectedScaleRequest) {
-			t.Errorf("unexpected ScaleRequest:\ngot:  %+v\nwant: %+v", mockScalerClient.scaleCalls[0], expectedScaleRequest)
+		if !reflect.DeepEqual(mockWorkloadScaler.scaleCalls[0], expectedScaleRequest) {
+			t.Errorf("unexpected ScaleRequest:\ngot:  %+v\nwant: %+v", mockWorkloadScaler.scaleCalls[0], expectedScaleRequest)
 		}
 	})
 
 	t.Run("should log error when scale request fails", func(t *testing.T) {
-		mockScalerClient := &MockScalerServerClient{
+		mockWorkloadScaler := &MockWorkloadScaler{
 			scaleFunc: func(ctx context.Context, req *scaling.ScaleRequest) (*scaling.ScaleResponse, error) {
 				return nil, errors.New("Scale error")
 			},
@@ -418,19 +422,19 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 			},
 		}
 
-		orchestrator := New(mockScalerClient, cremaConfig, mockBuilderFactory, mockStateProvider, &logger)
+		orchestrator := New(mockWorkloadScaler, cremaConfig, mockBuilderFactory, mockStateProvider, &logger)
 
 		err := orchestrator.RefreshMetrics(context.Background())
 		if err == nil {
 			t.Errorf("Expected an error from RefreshMetrics, got nil")
 		}
-		if !mockScalerClient.scaleCalled {
-			t.Errorf("Expected Scale to be called")
+		if len(mockWorkloadScaler.scaleCalls) != 1 {
+			t.Errorf("Expected Scale to be called once, got %d", len(mockWorkloadScaler.scaleCalls))
 		}
 	})
 
 	t.Run("should close all generated scalers upon cycle completion", func(t *testing.T) {
-		mockScalerClient := &MockScalerServerClient{}
+		mockWorkloadScaler := &MockWorkloadScaler{}
 		mockBuilderFactory := &MockBuilderFactory{}
 		mockStateProvider := &MockStateProvider{}
 
@@ -454,7 +458,7 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 		}
 
 		orchestrator := New(
-			mockScalerClient,
+			mockWorkloadScaler,
 			cremaConfig,
 			mockBuilderFactory,
 			mockStateProvider,

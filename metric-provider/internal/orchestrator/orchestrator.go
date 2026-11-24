@@ -24,9 +24,9 @@ import (
 	kedav1alpha1 "github.com/kedacore/keda/v2/apis/keda/v1alpha1"
 )
 
-type ScalerClient interface {
+// WorkloadScaler scales Cloud Run workloads from the metrics collected for them.
+type WorkloadScaler interface {
 	Scale(ctx context.Context, req *scaling.ScaleRequest) (*scaling.ScaleResponse, error)
-	Close() error
 }
 
 type BuilderFactory interface {
@@ -39,7 +39,7 @@ type StateProvider interface {
 
 // The orchestrator is responsible for retrieving configuration, using it to fetch metrics, and sending the metrics to the scaling system.
 type Orchestrator struct {
-	scalerClient   ScalerClient
+	workloadScaler WorkloadScaler
 	cremaConfig    *api.CremaConfig
 	builderFactory BuilderFactory
 	stateProvider  StateProvider
@@ -48,14 +48,14 @@ type Orchestrator struct {
 
 // Create a new Orchestrator. The zero value is not usable.
 func New(
-	scalerClient ScalerClient,
+	workloadScaler WorkloadScaler,
 	cremaConfig *api.CremaConfig,
 	builderFactory BuilderFactory,
 	stateProvider StateProvider,
 	logger *logr.Logger,
 ) *Orchestrator {
 	return &Orchestrator{
-		scalerClient:   scalerClient,
+		workloadScaler: workloadScaler,
 		cremaConfig:    cremaConfig,
 		builderFactory: builderFactory,
 		stateProvider:  stateProvider,
@@ -85,7 +85,7 @@ func (o *Orchestrator) RefreshMetrics(ctx context.Context) error {
 			ScaledObjectMetrics: scaledObjectMetrics,
 		}
 		o.logger.Info("Sending scale request", "scaleRequest", scaleRequest)
-		response, err := o.scalerClient.Scale(ctx, scaleRequest)
+		response, err := o.workloadScaler.Scale(ctx, scaleRequest)
 		if err != nil {
 			o.logger.Error(err, "Failed to send scale request")
 			return err
