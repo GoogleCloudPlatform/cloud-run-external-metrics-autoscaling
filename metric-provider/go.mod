@@ -1,6 +1,6 @@
 module crema/metric-provider
 
-go 1.26.11
+go 1.27.4
 
 require (
 	cloud.google.com/go/logging v1.19.1

@@ -18,33 +18,19 @@
 ARG SRC_DIR=/
 
 # --- Go Builder ---
-FROM gcr.io/cloud-marketplace/google/ubuntu2204 AS go_builder
+FROM mirror.gcr.io/library/golang:1.27.4-alpine AS go_builder
 ARG SRC_DIR
 
-WORKDIR /app
-
-# Install dependencies for Go installation
-RUN apt-get update && apt-get install -y \
-    wget \
-    git \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install Go
-RUN wget https://go.dev/dl/go1.26.9.linux-amd64.tar.gz && \
-    tar -C /usr/local -xzf go1.26.9.linux-amd64.tar.gz && \
-    rm go1.26.9.linux-amd64.tar.gz
-
-# Set Go paths
-ENV PATH="/usr/local/go/bin:/root/go/bin:${PATH}"
-
-# Copy all source files needed for the Go build
-COPY ${SRC_DIR}/metric-provider ./metric-provider
-
-# Build the Go app from the metric-provider directory
 WORKDIR /app/metric-provider
+
+# Download Go modules before copying source so dependency layers stay cached.
+COPY ${SRC_DIR}/metric-provider/go.mod ${SRC_DIR}/metric-provider/go.sum ./
 RUN go mod download
-RUN CGO_ENABLED=0 GOOS=linux go build -o main -ldflags "-w -s" .
-RUN chmod +x main
+
+# Copy the Go source and build a static binary for the scratch runtime image.
+COPY ${SRC_DIR}/metric-provider ./
+RUN CGO_ENABLED=0 GOOS=linux go build -o main -ldflags "-w -s" . && \
+    chmod +x main
 
 # --- Final Image ---
 FROM scratch
