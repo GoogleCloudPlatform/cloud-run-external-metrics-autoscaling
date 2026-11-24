@@ -623,8 +623,8 @@ func TestCloudRunClient(t *testing.T) {
 
 	t.Run("UpdateWorkerPoolAnnotation_requestRejected_returnsError", func(t *testing.T) {
 		wpAPI := &mockWorkerPoolsAPI{
-			updateWorkerPoolFunc: func(ctx context.Context, name string, workerPool *run.GoogleCloudRunV2WorkerPool, updateMask string) error {
-				return errors.New("rejected")
+			updateWorkerPoolFunc: func(ctx context.Context, name string, workerPool *run.GoogleCloudRunV2WorkerPool, updateMask string) (*run.GoogleLongrunningOperation, error) {
+				return nil, errors.New("rejected")
 			},
 		}
 		client := &CloudRunClient{workerPools: wpAPI}
@@ -713,8 +713,8 @@ func TestCloudRunClient(t *testing.T) {
 
 	t.Run("UpdateServiceAnnotation_requestRejected_returnsError", func(t *testing.T) {
 		svcAPI := &mockServicesAPI{
-			updateServiceFunc: func(ctx context.Context, name string, service *run.GoogleCloudRunV2Service, updateMask string) error {
-				return errors.New("rejected")
+			updateServiceFunc: func(ctx context.Context, name string, service *run.GoogleCloudRunV2Service, updateMask string) (*run.GoogleLongrunningOperation, error) {
+				return nil, errors.New("rejected")
 			},
 		}
 		client := &CloudRunClient{services: svcAPI}

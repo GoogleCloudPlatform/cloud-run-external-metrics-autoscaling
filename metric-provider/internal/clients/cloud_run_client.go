@@ -128,7 +128,7 @@ func (c *CloudRunClient) UpdateWorkerPoolAnnotation(ctx context.Context, workerp
 	annotations[key] = value
 	currentWorkerPool.Annotations = annotations
 
-	return c.workerPools.updateWorkerPool(ctx, resourceName, currentWorkerPool, "annotations")
+	return c.updateWorkerPool(ctx, resourceName, currentWorkerPool, "annotations")
 }
 
 // UpdateWorkerPoolManualInstances updates the number of manual instances for a given worker pool.
@@ -145,7 +145,11 @@ func (c *CloudRunClient) UpdateWorkerPoolManualInstances(ctx context.Context, wo
 		ForceSendFields:     []string{"ManualInstanceCount"},
 	}
 
-	operation, err := c.workerPools.updateWorkerPool(ctx, resourceName, currentWorkerPool, "scaling.manual_instance_count")
+	return c.updateWorkerPool(ctx, resourceName, currentWorkerPool, "scaling.manual_instance_count")
+}
+
+func (c *CloudRunClient) updateWorkerPool(ctx context.Context, resourceName string, workerPool *run.GoogleCloudRunV2WorkerPool, updateMask string) error {
+	operation, err := c.workerPools.updateWorkerPool(ctx, resourceName, workerPool, updateMask)
 	return c.finishUpdate(resourceName, "failed to update worker pool", operation, err)
 }
 
@@ -188,7 +192,7 @@ func (c *CloudRunClient) UpdateServiceAnnotation(ctx context.Context, serviceNam
 	annotations[key] = value
 	currentService.Annotations = annotations
 
-	return c.services.updateService(ctx, resourceName, currentService, "annotations")
+	return c.updateService(ctx, resourceName, currentService, "annotations")
 }
 
 // UpdateServiceMinInstances updates the number of min instances for a given service.
