@@ -325,6 +325,81 @@ func TestScaler(t *testing.T) {
 		}
 	})
 
+	t.Run("scale_activeWithZeroMetric_boundsRecommendationToOne", func(t *testing.T) {
+		testCases := []struct {
+			name                 string
+			currentInstanceCount int
+			isActive             bool
+			wantUpdates          []int
+		}{
+			{name: "active at one instance stays at one", currentInstanceCount: 1, isActive: true, wantUpdates: nil},
+			{name: "active at three instances scales down to one", currentInstanceCount: 3, isActive: true, wantUpdates: []int{1}},
+			{name: "active at zero instances scales up to one", currentInstanceCount: 0, isActive: true, wantUpdates: []int{1}},
+			{name: "inactive at one instance scales down to zero", currentInstanceCount: 1, isActive: false, wantUpdates: []int{0}},
+		}
+
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				crClient := &mockCloudRunClient{
+					getWorkerPoolInstanceCountFunc: func(ctx context.Context, name, proj, loc string) (int, error) {
+						return tc.currentInstanceCount, nil
+					},
+				}
+				s := NewScaler(crClient, &mockMetricWriter{}, manualScalingConfig, projectID, logger)
+				som := &scaling.ScaledObjectMetrics{
+					ScaledObject: &scaling.ScaledObject{
+						ScaleTargetRef: &scaling.ScaleTargetRef{Name: workerpoolWorkloadName},
+						Advanced:       defaultAdvanced(),
+					},
+					Metrics:  []*scaling.Metric{{Value: 0, TargetAverageValue: floatPtr(5.0)}},
+					IsActive: tc.isActive,
+				}
+
+				status, err := s.Scale(ctx, som)
+				if err != nil || status != scaling.ScalingStatusSucceeded {
+					t.Fatalf("unexpected status=%v, err=%v", status, err)
+				}
+
+				var gotUpdates []int
+				for _, call := range crClient.updateWorkerPoolManualInstancesCalls {
+					gotUpdates = append(gotUpdates, call.instances)
+				}
+
+				if len(gotUpdates) != len(tc.wantUpdates) || (len(gotUpdates) == 1 && gotUpdates[0] != tc.wantUpdates[0]) {
+					t.Errorf("expected UpdateWorkerPoolManualInstances calls %v, got %v", tc.wantUpdates, gotUpdates)
+				}
+			})
+		}
+	})
+
+	t.Run("scale_activeWithZeroMetric_respectsMaxInstancesOfZero", func(t *testing.T) {
+		crClient := &mockCloudRunClient{
+			getWorkerPoolInstanceCountFunc: func(ctx context.Context, name, proj, loc string) (int, error) {
+				return 0, nil
+			},
+		}
+		s := NewScaler(crClient, &mockMetricWriter{}, manualScalingConfig, projectID, logger)
+		som := &scaling.ScaledObjectMetrics{
+			ScaledObject: &scaling.ScaledObject{
+				ScaleTargetRef: &scaling.ScaleTargetRef{Name: workerpoolWorkloadName},
+				Advanced: &scaling.Advanced{
+					ScalerConfig: &scaling.ScalerConfig{MinInstances: 0, MaxInstances: 0},
+				},
+			},
+			Metrics:  []*scaling.Metric{{Value: 0, TargetAverageValue: floatPtr(5.0)}},
+			IsActive: true,
+		}
+
+		status, err := s.Scale(ctx, som)
+		if err != nil || status != scaling.ScalingStatusSucceeded {
+			t.Fatalf("unexpected status=%v, err=%v", status, err)
+		}
+
+		if len(crClient.updateWorkerPoolManualInstancesCalls) != 0 {
+			t.Errorf("expected no update calls, got %+v", crClient.updateWorkerPoolManualInstancesCalls)
+		}
+	})
+
 	t.Run("scale_appliesMaxInstances", func(t *testing.T) {
 		crClient := &mockCloudRunClient{
 			getServiceInstanceCountFunc: func(ctx context.Context, name, proj, loc string) (int, error) {

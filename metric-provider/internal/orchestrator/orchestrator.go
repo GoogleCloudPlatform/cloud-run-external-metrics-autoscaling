@@ -120,6 +120,7 @@ func (o *Orchestrator) refreshMetricsForScaledObject(
 	return &scaling.ScaledObjectMetrics{
 		ScaledObject: scaling.ToScaledObject(kedaScaledObject.Spec),
 		Metrics:      toMetrics(scaledObjectState),
+		IsActive:     scaledObjectState.IsActive,
 	}, nil
 }
 

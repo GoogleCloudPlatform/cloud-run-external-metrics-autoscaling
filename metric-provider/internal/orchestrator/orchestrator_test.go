@@ -122,6 +122,7 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 					TriggerType: internalTriggerType,
 				},
 			},
+			IsActive: true,
 		}
 		mockStateProvider.getScaledObjectStateFunc = func(ctx context.Context, scaledObject *kedav1alpha1.ScaledObject, builders []scaling.ScalerBuilder) (scaling.ScaledObjectState, error) {
 			return scaledObjectState, nil
@@ -145,6 +146,7 @@ func TestOrchestrator_RefreshMetrics(t *testing.T) {
 							TriggerType:        internalTriggerType,
 						},
 					},
+					IsActive: true,
 				},
 			},
 		}
