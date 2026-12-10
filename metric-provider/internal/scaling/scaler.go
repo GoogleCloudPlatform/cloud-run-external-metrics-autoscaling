@@ -75,6 +75,8 @@ func (m *Metric) GetTargetAverageValue() float64 {
 type ScaledObjectMetrics struct {
 	ScaledObject *ScaledObject
 	Metrics      []*Metric
+	// True if any trigger's scaler reported activity. A scaler can be active while its metric is 0.
+	IsActive bool
 }
 
 func (s *ScaledObjectMetrics) GetScaledObject() *ScaledObject {
@@ -92,7 +94,7 @@ func (s *ScaledObjectMetrics) String() string {
 	for i, m := range s.Metrics {
 		metrics[i] = m.String()
 	}
-	return fmt.Sprintf("{scaled_object:%s metrics:[%s]}", s.ScaledObject.String(), strings.Join(metrics, " "))
+	return fmt.Sprintf("{scaled_object:%s metrics:[%s] is_active:%t}", s.ScaledObject.String(), strings.Join(metrics, " "), s.IsActive)
 }
 
 // ScalingStatus represents the outcome of scaling a workload.

@@ -142,6 +142,16 @@ func (s *Scaler) Scale(ctx context.Context, scaledObjectMetrics *scaling.ScaledO
 		return scaling.ScalingStatusFailed, nil
 	}
 
+	// An active scaler needs at least one instance even when its metric recommends 0, e.g. a
+	// Temporal task queue with no backlog whose workflows are still running.
+	if scaledObjectMetrics.IsActive && unboundedRecommendation < 1 {
+		s.logger.Info(
+			fmt.Sprintf("A scaler for %s is active. Raising the recommendation from %d to 1.", workloadName, unboundedRecommendation),
+			"resource", workloadName,
+		)
+		unboundedRecommendation = 1
+	}
+
 	var scalerConfig *scaling.ScalerConfig
 	if scaledObjectMetrics.ScaledObject != nil && scaledObjectMetrics.ScaledObject.Advanced != nil {
 		scalerConfig = scaledObjectMetrics.ScaledObject.Advanced.ScalerConfig
