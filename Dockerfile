@@ -18,7 +18,7 @@
 ARG SRC_DIR=/
 
 # --- Go Builder ---
-FROM mirror.gcr.io/library/golang:1.27.4-alpine AS go_builder
+FROM mirror.gcr.io/library/golang:1.27.5-alpine AS go_builder
 ARG SRC_DIR
 
 WORKDIR /app/metric-provider
