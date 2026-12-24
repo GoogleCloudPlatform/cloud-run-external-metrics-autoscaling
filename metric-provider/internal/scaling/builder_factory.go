@@ -147,6 +147,8 @@ func buildScaler(ctx context.Context, triggerType string, config *scalersconfig.
 		return scalers.NewAzureAppInsightsScaler(config)
 	case "azure-blob":
 		return scalers.NewAzureBlobScaler(config)
+	case "azure-cosmosdb":
+		return scalers.NewAzureCosmosDBScaler(config)
 	case "azure-data-explorer":
 		return scalers.NewAzureDataExplorerScaler(config)
 	case "azure-eventhub":
@@ -165,6 +167,8 @@ func buildScaler(ctx context.Context, triggerType string, config *scalersconfig.
 		return scalers.NewBeanstalkdScaler(config)
 	case "cassandra":
 		return scalers.NewCassandraScaler(config)
+	case "clickhouse":
+		return scalers.NewClickHouseScaler(config)
 	case "couchdb":
 		return scalers.NewCouchDBScaler(ctx, config)
 	case "cron":
@@ -173,6 +177,8 @@ func buildScaler(ctx context.Context, triggerType string, config *scalersconfig.
 		return scalers.NewDatadogScaler(config)
 	case "dynatrace":
 		return scalers.NewDynatraceScaler(config)
+	case "elastic-forecast":
+		return scalers.NewElasticForecastScaler(config)
 	case "elasticsearch":
 		return scalers.NewElasticsearchScaler(config)
 	case "etcd":
@@ -181,10 +187,14 @@ func buildScaler(ctx context.Context, triggerType string, config *scalersconfig.
 		return scalers.NewExternalScaler(config)
 	case "external-push":
 		return scalers.NewExternalPushScaler(config)
+	case "forgejo-runner":
+		return scalers.NewForgejoRunnerScaler(config)
 	case "gcp-cloudtasks":
 		return scalers.NewGcpCloudTasksScaler(config)
 	case "gcp-pubsub":
 		return scalers.NewPubSubScaler(config)
+	case "gcp-spanner":
+		return scalers.NewGcpSpannerScaler(config)
 	case "gcp-stackdriver":
 		return scalers.NewStackdriverScaler(ctx, config)
 	case "gcp-storage":
@@ -219,6 +229,8 @@ func buildScaler(ctx context.Context, triggerType string, config *scalersconfig.
 		return scalers.NewNewRelicScaler(config)
 	case "nsq":
 		return scalers.NewNSQScaler(config)
+	case "opensearch":
+		return scalers.NewOpensearchScaler(config)
 	case "openstack-metric":
 		return scalers.NewOpenstackMetricScaler(ctx, config)
 	case "openstack-swift":
@@ -247,14 +259,22 @@ func buildScaler(ctx context.Context, triggerType string, config *scalersconfig.
 		return scalers.NewRedisStreamsScaler(ctx /*isClustered*/, false /*isSentinel*/, false, config)
 	case "selenium-grid":
 		return scalers.NewSeleniumGridScaler(config)
+	case "solace-direct-messaging":
+		return scalers.NewSolaceDMScaler(config)
 	case "solace-event-queue":
 		return scalers.NewSolaceScaler(config)
+	case "solarwinds":
+		return scalers.NewSolarWindsScaler(config)
 	case "solr":
 		return scalers.NewSolrScaler(config)
 	case "splunk":
 		return scalers.NewSplunkScaler(config)
+	case "splunk-observability":
+		return scalers.NewSplunkObservabilityScaler(config)
 	case "stan":
 		return nil, fmt.Errorf("trigger type 'stan' (NATS Streaming) is deprecated and unsupported")
+	case "sumologic":
+		return scalers.NewSumologicScaler(config)
 	case "temporal":
 		return scalers.NewTemporalScaler(ctx, config)
 	default:
