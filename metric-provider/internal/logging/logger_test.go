@@ -18,9 +18,12 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"testing"
+
+	cloudlogging "cloud.google.com/go/logging"
 )
 
 func TestFormatKVs(t *testing.T) {
@@ -340,4 +343,62 @@ func captureOutput(t *testing.T, fn func()) (stdout, stderr string) {
 	rOut.Close()
 	rErr.Close()
 	return bufOut.String(), bufErr.String()
+}
+
+type fakeCloudErrorLogger struct {
+	entries []cloudlogging.Entry
+}
+
+func (f *fakeCloudErrorLogger) Log(entry cloudlogging.Entry) {
+	f.entries = append(f.entries, entry)
+}
+
+func TestCloudLoggingErrorAlsoWritesToStderr(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		jsonFormat bool
+		wantStderr string
+	}{
+		{
+			name:       "plain text",
+			jsonFormat: false,
+			wantStderr: "[ERROR] [METRIC-PROVIDER] Failed to create server: boom  key=val",
+		},
+		{
+			name:       "json",
+			jsonFormat: true,
+			wantStderr: `"message":"Failed to create server: boom"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var errBuf bytes.Buffer
+			cloud := &fakeCloudErrorLogger{}
+			sink := logSink{
+				stdOutLogger: log.New(io.Discard, "", 0),
+				stdErrLogger: log.New(&errBuf, "", 0),
+				cloudLogger:  cloud,
+				jsonFormat:   tc.jsonFormat,
+			}
+
+			sink.Error(errors.New("boom"), "Failed to create server", "key", "val")
+
+			if len(cloud.entries) != 1 {
+				t.Fatalf("got %d cloud logging entries, want 1", len(cloud.entries))
+			}
+			if cloud.entries[0].Severity != cloudlogging.Error {
+				t.Errorf("cloud logging severity = %v, want %v", cloud.entries[0].Severity, cloudlogging.Error)
+			}
+			if !strings.Contains(errBuf.String(), tc.wantStderr) {
+				t.Errorf("stderr = %q, want substring %q", errBuf.String(), tc.wantStderr)
+			}
+		})
+	}
+}
+
+func TestNewLoggerWithCloser_DisabledReturnsNoopCloser(t *testing.T) {
+	t.Setenv(enableCloudLoggingEnvVar, "false")
+	_, closeFn := NewLoggerWithCloser()
+	if err := closeFn(); err != nil {
+		t.Errorf("closeFn() returned unexpected error: %v", err)
+	}
 }

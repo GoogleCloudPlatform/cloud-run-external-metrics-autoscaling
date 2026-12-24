@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -25,7 +26,16 @@ import (
 )
 
 func main() {
-	logger := logging.NewLogger()
+	os.Exit(run())
+}
+
+func run() int {
+	logger, closeLogger := logging.NewLoggerWithCloser()
+	defer func() {
+		if err := closeLogger(); err != nil {
+			fmt.Fprintf(os.Stderr, "[ERROR] [METRIC-PROVIDER] Failed to close logger: %v\n", err)
+		}
+	}()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -41,11 +51,12 @@ func main() {
 	s, err := server.New(&logger)
 	if err != nil {
 		logger.Error(err, "Failed to create server")
-		os.Exit(1)
+		return 1
 	}
 
 	if err := s.Start(ctx); err != nil {
 		logger.Error(err, "Server returned an error")
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

@@ -30,11 +30,15 @@ import (
 
 const enableCloudLoggingEnvVar = "ENABLE_CLOUD_LOGGING"
 
+type cloudErrorLogger interface {
+	Log(logging.Entry)
+}
+
 // logSink implements logr.LogSink.
 type logSink struct {
 	stdOutLogger *log.Logger
 	stdErrLogger *log.Logger
-	cloudLogger  *logging.Logger
+	cloudLogger  cloudErrorLogger
 	values       []interface{}
 	jsonFormat   bool
 	component    string
@@ -47,8 +51,17 @@ func (ls logSink) getComponent() string {
 	return ls.component
 }
 
-// NewLogger creates a new logr.Logger that writes to stdout.
+// NewLogger creates a new logr.Logger that writes to stdout and stderr.
+// Callers that enable Cloud Logging should prefer NewLoggerWithCloser so buffered
+// entries are flushed before process exit.
 func NewLogger() logr.Logger {
+	logger, _ := NewLoggerWithCloser()
+	return logger
+}
+
+// NewLoggerWithCloser creates a new logr.Logger along with a close function that
+// flushes and closes the Cloud Logging client when ENABLE_CLOUD_LOGGING is true.
+func NewLoggerWithCloser() (logr.Logger, func() error) {
 	stdErrLogger := log.New(os.Stderr, "", 0)
 
 	value, isSet := os.LookupEnv(enableCloudLoggingEnvVar)
@@ -66,7 +79,8 @@ func NewLogger() logr.Logger {
 		}
 	}
 
-	var cloudLogger *logging.Logger
+	var cloudLogger cloudErrorLogger
+	closeFn := func() error { return nil }
 
 	if enableCloudLogging {
 		cloudRunMetadataClient := clients.CloudRunMetadata()
@@ -76,6 +90,7 @@ func NewLogger() logr.Logger {
 			client, err := logging.NewClient(ctx, projectID)
 			if err == nil {
 				cloudLogger = client.Logger("crema")
+				closeFn = client.Close
 			} else {
 				stdErrLogger.Printf("[ERROR] Failed to initialize Google Cloud Logging client: %v", err)
 			}
@@ -89,7 +104,7 @@ func NewLogger() logr.Logger {
 		stdErrLogger: stdErrLogger,
 		cloudLogger:  cloudLogger,
 		jsonFormat:   strings.ToLower(os.Getenv("LOG_FORMAT")) == "json",
-	})
+	}), closeFn
 }
 
 // Required for logr interface
@@ -134,19 +149,21 @@ func (ls logSink) Error(err error, msg string, keysAndValues ...interface{}) {
 			Payload:  payload,
 			Severity: logging.Error,
 		})
-	} else {
-		if ls.jsonFormat {
-			payload := make(map[string]interface{})
-			payload["severity"] = "ERROR"
-			payload["component"] = comp
-			payload["message"] = fullMsg
-			populateKVs(payload, kvs)
-			if jsonBytes, err := json.Marshal(payload); err == nil {
-				ls.stdErrLogger.Println(string(jsonBytes))
-			}
-		} else {
-			ls.stdErrLogger.Print(formattedMsg)
+	}
+
+	// Always emit errors to stderr so startup or fatal failures remain visible
+	// even if buffered Cloud Logging entries cannot be flushed before exit.
+	if ls.jsonFormat {
+		payload := make(map[string]interface{})
+		payload["severity"] = "ERROR"
+		payload["component"] = comp
+		payload["message"] = fullMsg
+		populateKVs(payload, kvs)
+		if jsonBytes, err := json.Marshal(payload); err == nil {
+			ls.stdErrLogger.Println(string(jsonBytes))
 		}
+	} else {
+		ls.stdErrLogger.Print(formattedMsg)
 	}
 }
 
